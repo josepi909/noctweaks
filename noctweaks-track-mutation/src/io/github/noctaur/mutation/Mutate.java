@@ -1,14 +1,11 @@
 package io.github.noctaur.mutation;
 
-import bitwig.obf.AQw;   // a value a menu checkbox row shows and sets
 import bitwig.obf.Fq;    // Bitwig's UI thread
 import bitwig.obf.Opy;   // a numeric parameter of one of Bitwig's devices
 import bitwig.obf.Qe;    // an on/off parameter
 import bitwig.obf.aL;    // a parameter's range
 import bitwig.obf.bDH;   // a parameter (any kind)
 import bitwig.obf.big;   // a project's track view (header.UNj() is the track selection)
-import bitwig.obf.dKW;   // a menu
-import bitwig.obf.foz;   // a value listener
 import bitwig.obf.iJW;   // Bitwig's application (folders)
 import bitwig.obf.xJo;   // a channel: a track's mixer and devices
 import bitwig.obf.zlI;   // makes a device from a browser item (as the browser does)
@@ -38,7 +35,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 /**
@@ -92,22 +88,8 @@ final class Mutate {
 
    // ------------------------------------------------------------------ menu
 
-   static void menu(dKW menu, big header) {
-      List<WSA> tracks = selected(header);
-      if (tracks.isEmpty()) {
-         return;
-      }
-      menu.ELS();
-      dKW sub = menu.Hnt(tracks.size() == 1 ? "Mutate Track" : "Mutate " + tracks.size() + " Tracks");
-      for (Amount a : Amount.values()) {
-         sub.cfM(a.label + (a.hint.isEmpty() ? "" : " (" + a.hint + ")"), () -> start(tracks, a));
-      }
-      sub.ELS();
-      sub.cfM("Add New Effects", new Check(ADD_EFFECTS, true));
-      sub.cfM("Use My Plug-ins for New Effects", new Check(USE_PLUGINS, true));
-   }
-
-   private static List<WSA> selected(big header) {
+   /** The tracks a track menu was opened on. */
+   static List<WSA> selected(big header) {
       List<WSA> out = new ArrayList<>();
       try {
          for (Object o : header.UNj().FzB()) {
@@ -123,7 +105,7 @@ final class Mutate {
 
    // ------------------------------------------------------------------ copy
 
-   private static void start(List<WSA> tracks, Amount amount) {
+   static void start(List<WSA> tracks, Amount amount) {
       for (WSA track : tracks) {
          try {
             copy(track, amount, new Random().nextLong());
@@ -561,71 +543,6 @@ final class Mutate {
          return n == null ? "" : n;
       } catch (Throwable t) {
          return "";
-      }
-   }
-
-   // ------------------------------------------------------------------ menu checkboxes
-
-   /** A menu checkbox row for a saved on/off setting (observable, so the row follows it). */
-   private static final class Check implements AQw {
-      private final String key;
-      private final boolean def;
-      private final List<foz> listeners = new CopyOnWriteArrayList<>();
-
-      Check(String key, boolean def) {
-         this.key = key;
-         this.def = def;
-      }
-
-      @Override
-      public boolean getBoolValue() {
-         return Mutation.flag(key, def);
-      }
-
-      @Override
-      public void setBoolValue(boolean b) {
-         Mutation.setFlag(key, b);
-         for (foz l : listeners) {
-            try {
-               l.eventOccurred(this);
-            } catch (Throwable t) {
-               Mutation.log("Track mutation: menu", t);
-            }
-         }
-      }
-
-      @Override
-      public Object getValue() {
-         return getBoolValue();
-      }
-
-      @Override
-      public boolean isSettable() {
-         return true;
-      }
-
-      @Override
-      public void setValue(Object v) {
-         if (v instanceof Boolean b) {
-            setBoolValue(b);
-         }
-      }
-
-      @Override
-      public boolean isObservable() {
-         return true;
-      }
-
-      @Override
-      public void addListener(foz l) {
-         if (l != null) {
-            listeners.add(l);
-         }
-      }
-
-      @Override
-      public void removeListener(foz l) {
-         listeners.remove(l);
       }
    }
 }

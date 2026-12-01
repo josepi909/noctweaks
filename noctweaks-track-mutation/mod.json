@@ -3,9 +3,9 @@
   "mod": {
     "id": "noctweaks-track-mutation",
     "name": "Track Mutation",
-    "version": "0.1.0-dev.1",
+    "version": "0.1.0-dev.2",
     "author": "noctaur",
-    "description": "Right-click a track header > Mutate Track: makes a copy of the track and mutates it, from Light (close to the original) to Wild (traces of the original, its own sound). It nudges the settings of every device on the track, Bitwig's and your plug-ins alike, and can add new effects from Bitwig's devices and your plug-ins. The original track is never changed. Experimental.",
+    "description": "Right-click a track (its header in the arranger, mixer or device panel) > Mutate Track: makes a copy of the track and mutates it, from Light (close to the original) to Wild (traces of the original, its own sound). It nudges the settings of every device on the track, Bitwig's and your plug-ins alike, and can add new effects from Bitwig's devices and your plug-ins. The original track is never changed. Experimental.",
     "area": "Arranger",
     "documentation": "readme",
     "tags": [
@@ -26,5 +26,13 @@
       "path": "README.md",
       "media_type": "text/markdown"
     }
-  }
+  },
+  "registrations": [
+    {
+      "id": "actions",
+      "consumer": "action-menu-composition-framework",
+      "descriptor": "actions.properties",
+      "jar": "helper.jar"
+    }
+  ]
 }
