@@ -411,6 +411,44 @@ final class Mutate {
       }
    }
 
+   /** The settings inside a device's part, looked for among its fields a few levels down (not nested devices'). */
+   private static void partSettings(Object o, xlG d, int depth, Set<Object> seen, List<Object> out) {
+      if (!(o instanceof com.bitwig.ramona.core.AVL) || o instanceof xlG || o instanceof IPO || o instanceof xJ
+         || depth > 4 || !seen.add(o) || !below(o, d)) {
+         return;
+      }
+      if (o instanceof bDH) {
+         out.add(o);
+         return;
+      }
+      for (Class<?> c = o.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+         for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()
+               || f.getType() == String.class) {
+               continue;
+            }
+            Object v;
+            try {
+               f.setAccessible(true);
+               v = f.get(o);
+            } catch (Throwable t) {
+               continue;
+            }
+            if (v instanceof java.util.Collection<?> col) {
+               for (Object x : new ArrayList<Object>(col)) {
+                  partSettings(x, d, depth + 1, seen, out);
+               }
+            } else if (v instanceof Object[] arr) {
+               for (Object x : arr) {
+                  partSettings(x, d, depth + 1, seen, out);
+               }
+            } else {
+               partSettings(v, d, depth + 1, seen, out);
+            }
+         }
+      }
+   }
+
    /** Whether v sits inside device d (its nearest device above is d). */
    private static boolean below(Object v, xlG d) {
       try {
@@ -446,7 +484,24 @@ final class Mutate {
             return out;
          }
          if (d instanceof Oug bitwig) {
-            return new ArrayList<Object>(bitwig.puu().SQN());
+            // a device's own settings, then those of its parts (Polymer's oscillator, filter and envelopes,
+            // and the like), which sit in the modules chosen for each part
+            List<Object> out = new ArrayList<>();
+            Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+            List<Object> parts = new ArrayList<>();
+            for (Object o : new ArrayList<Object>(bitwig.puu().SQN())) {
+               if (o instanceof bDH) {
+                  if (seen.add(o)) {
+                     out.add(o);
+                  }
+               } else if (o != null) {
+                  parts.add(o);
+               }
+            }
+            for (Object part : parts) {
+               partSettings(part, d, 0, seen, out);
+            }
+            return out;
          }
       } catch (Throwable t) {
          Mutation.log("Track mutation: no parameters for " + deviceName(d), t);
