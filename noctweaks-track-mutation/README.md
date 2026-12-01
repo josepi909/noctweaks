@@ -15,7 +15,8 @@ the copy is mutated, so the original is never changed.
 
 The checkboxes under the amounts choose what a mutation may do. They're kept between sessions. Bitwig closes a
 menu on every click, so to change several at once use the **Track Mutation** block at the bottom of the Track
-Inspector: the same options as Off/On rows, and what the last mutation did.
+Inspector: the same options folded into a few dropdowns (Settings: Off, Keep tone or Any; Effects: Off, Add,
+Replace or Both; Note FX; Glitch; Sources), and what the last mutation did.
 
 - **Change Settings** (on): nudges the settings of every device on the copy, Bitwig's devices and your
   plug-ins alike (VST2, VST3, CLAP), inside chains and layers too. Output levels, bypass and MIDI CC are

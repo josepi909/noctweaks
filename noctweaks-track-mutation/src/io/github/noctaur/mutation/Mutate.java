@@ -334,6 +334,9 @@ final class Mutate {
                } catch (Throwable ignored) {
                }
             }
+            for (Object inner : inside(d)) {   // a layer device's layers, a chain device's chain...
+               walk(inner, depth + 1, walked, visit);
+            }
          } else if (o instanceof xJ nested) {
             walk(nested.KAS(), depth + 1, walked, visit);
          } else if (o instanceof IPO items) {   // a chain's devices, a layer device's chains
@@ -343,6 +346,50 @@ final class Mutate {
          }
       } catch (Throwable t) {
          Mutation.log("Track mutation: walking " + o.getClass().getName(), t);
+      }
+   }
+
+   /**
+    * The chains a device holds (an Instrument Layer's layers, a Chain's devices, an FX Selector's choices): found
+    * among the device's own fields, keeping only what sits inside this device (its nearest device above is this
+    * one), so a reference to another track's device is never followed.
+    */
+   private static List<Object> inside(xlG d) {
+      List<Object> out = new ArrayList<>();
+      for (Class<?> c = d.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+         for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+               continue;
+            }
+            Object v;
+            try {
+               f.setAccessible(true);
+               v = f.get(d);
+            } catch (Throwable t) {
+               continue;
+            }
+            if (v instanceof java.util.Collection<?> col) {
+               for (Object x : new ArrayList<Object>(col)) {
+                  if (within(x, d)) {
+                     out.add(x);
+                  }
+               }
+            } else if (within(v, d)) {
+               out.add(v);
+            }
+         }
+      }
+      return out;
+   }
+
+   private static boolean within(Object v, xlG d) {
+      if (!(v instanceof IPO || v instanceof xJ || v instanceof xlG) || v == d) {
+         return false;
+      }
+      try {
+         return ((com.bitwig.ramona.core.AVL) v).IwV(xlG.class) == d;
+      } catch (Throwable t) {
+         return false;
       }
    }
 

@@ -1,7 +1,6 @@
 package io.github.noctaur.mutation;
 
 import bitwig.obf.iJW;   // Bitwig's application (folders)
-import bitwig.obf.qf;    // Bitwig's own folders (settings, packages...)
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -125,15 +124,7 @@ final class Library {
       } catch (Throwable ignored) {
       }
       out.add(own);
-      try {
-         qf f = qf.FzB();
-         add(out, () -> new File(f.EYR(), "installed-packages"));
-         for (Folder g : new Folder[] { f::qoU, f::TMF, f::wGc, f::eLY, f::nVd, f::pWb, f::XTb, f::XBs, f::jnd, f::Zkj }) {
-            add(out, g);
-         }
-      } catch (Throwable t) {
-         Mutation.log("Track mutation: Bitwig's folders", t);
-      }
+      out.addAll(fromSettings());
       for (Folder g : new Folder[] { iJW::Nnn, iJW::dvk, iJW::fFs }) {
          add(out, g);
       }
@@ -153,6 +144,62 @@ final class Library {
          }
       }
       return roots;
+   }
+
+   private static final Pattern PATH = Pattern.compile("[A-Za-z]:\\\\[^\\x00-\\x1f\"*?<>|]+");
+
+   /**
+    * The folders Bitwig's settings name with "Bitwig" in their path: the library ("My Library"), where sound
+    * packages are installed (which can be anywhere), and the like. Bitwig keeps its settings in one file per
+    * version; the newest is read.
+    */
+   private static List<File> fromSettings() {
+      List<File> out = new ArrayList<>();
+      try {
+         String base = System.getenv("LOCALAPPDATA");
+         File dir = base == null ? null : new File(base, "Bitwig Studio" + File.separator + "prefs");
+         File[] files = dir == null ? null : dir.listFiles((d, n) -> n.endsWith(".prefs"));
+         if (files == null || files.length == 0) {
+            return out;
+         }
+         File newest = files[0];
+         for (File f : files) {
+            if (f.lastModified() > newest.lastModified()) {
+               newest = f;
+            }
+         }
+         byte[] b = java.nio.file.Files.readAllBytes(newest.toPath());
+         StringBuilder run = new StringBuilder();
+         Set<String> seen = new LinkedHashSet<>();
+         for (int i = 0; i <= b.length; i++) {
+            int c = i < b.length ? b[i] & 0xFF : 0;
+            if (c >= 0x20 && c != 0x7F) {
+               run.append((char) c);
+               continue;
+            }
+            if (run.length() > 3) {
+               Matcher m = PATH.matcher(run);
+               while (m.find()) {
+                  seen.add(m.group().trim());
+               }
+            }
+            run.setLength(0);
+         }
+         for (String p : seen) {
+            String low = p.toLowerCase(Locale.ROOT);
+            if (!low.contains("bitwig") || low.contains("project") || low.contains("controllerscripts")
+               || low.endsWith(".bwproject") || low.endsWith(".properties")) {
+               continue;
+            }
+            File f = new File(p);
+            if (f.isDirectory()) {
+               out.add(f);
+            }
+         }
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: reading Bitwig's settings for its folders", t);
+      }
+      return out;
    }
 
    private static void add(Set<File> out, Folder f) {

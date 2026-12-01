@@ -6,13 +6,11 @@ import bml.inspector.Context;
 import bml.inspector.InspectorProvider;
 import bml.inspector.Rows;
 
-import java.util.ArrayList;
-import java.util.List;
 
 /**
- * Track Mutation's block in the Track Inspector: the same options as the Mutate Track menu's checkboxes, as
- * Off/On rows that can be changed one after another (a menu closes on every click), and what the last mutation
- * did.
+ * Track Mutation's block in the Track Inspector: the same options as the Mutate Track menu's checkboxes, folded
+ * into a few dropdown rows that can be changed one after another (a menu closes on every click), and what the
+ * last mutation did.
  */
 public final class MutationInspector implements InspectorProvider {
    private static final String[] OFF_ON = { "Off", "On" };
@@ -28,25 +26,68 @@ public final class MutationInspector implements InspectorProvider {
             .content(MutationInspector::rows);
    }
 
+   private static final MutationMenu.Option[] SOURCES = { MutationMenu.USE_BITWIG, MutationMenu.USE_PLUGINS,
+      MutationMenu.USE_PRESETS };
+   /** Which of Bitwig's devices, plug-ins and presets each Sources choice uses. */
+   private static final boolean[][] SOURCE_SETS = {
+      { true, true, true }, { true, false, false }, { false, true, false }, { false, false, true },
+      { true, false, true }, { true, true, false }, { false, true, true } };
+   private static final String[] SOURCE_LABELS = { "All", "Bitwig", "Plug-ins", "Presets", "Bitwig + Presets",
+      "Bitwig + Plug-ins", "Plug-ins + Presets" };
+
+   /** Six short rows (the options folded together), so the block stays short in the Inspector. */
    private static Object rows(BlockContext c) {
-      List<Object> rows = new ArrayList<>();
-      for (MutationMenu.Option o : MutationMenu.ALL) {
-         rows.add(Rows.choice(c, shortLabel(o), OFF_ON, () -> o.on() ? 1 : 0,
-            i -> Mutation.setFlag(o.key(), i == 1)).row());
-      }
-      rows.add(Rows.text(c, "Last", () -> Mutate.lastSummary.isEmpty() ? "Right-click a track > Mutate Track" : Mutate.lastSummary));
-      return Rows.column(rows.toArray());
+      return Rows.column(
+         Rows.choice(c, "Settings", new String[] { "Off", "Keep tone", "Any" }, MutationInspector::settings,
+            MutationInspector::setSettings).row(),
+         Rows.choice(c, "Effects", new String[] { "Off", "Add", "Replace", "Both" }, MutationInspector::effects,
+            MutationInspector::setEffects).row(),
+         onOff(c, "Note FX", MutationMenu.NOTE_EFFECTS),
+         onOff(c, "Glitch", MutationMenu.GLITCH),
+         Rows.choice(c, "Sources", SOURCE_LABELS, MutationInspector::sources, MutationInspector::setSources).row(),
+         Rows.text(c, "Last", () -> Mutate.lastSummary.isEmpty() ? "Right-click a track > Mutate Track" : Mutate.lastSummary));
    }
 
-   private static String shortLabel(MutationMenu.Option o) {
-      return switch (o.key()) {
-         case "keep-tone" -> "Keep the Tone";
-         case "note-effects" -> "Note Effects";
-         case "glitch" -> "Glitch & Stutter";
-         case "use-bitwig" -> "Bitwig Devices";
-         case "use-plugins" -> "My Plug-ins";
-         case "use-presets" -> "Presets";
-         default -> o.label();
-      };
+   private static Object onOff(BlockContext c, String label, MutationMenu.Option o) {
+      return Rows.choice(c, label, OFF_ON, () -> o.on() ? 1 : 0, i -> Mutation.setFlag(o.key(), i == 1)).row();
+   }
+
+   private static int settings() {
+      return !MutationMenu.CHANGE_SETTINGS.on() ? 0 : MutationMenu.KEEP_TONE.on() ? 1 : 2;
+   }
+
+   private static void setSettings(int i) {
+      Mutation.setFlag(MutationMenu.CHANGE_SETTINGS.key(), i > 0);
+      if (i > 0) {
+         Mutation.setFlag(MutationMenu.KEEP_TONE.key(), i == 1);
+      }
+   }
+
+   private static int effects() {
+      return (MutationMenu.ADD_EFFECTS.on() ? 1 : 0) + (MutationMenu.REPLACE_EFFECTS.on() ? 2 : 0);
+   }
+
+   private static void setEffects(int i) {
+      Mutation.setFlag(MutationMenu.ADD_EFFECTS.key(), (i & 1) != 0);
+      Mutation.setFlag(MutationMenu.REPLACE_EFFECTS.key(), (i & 2) != 0);
+   }
+
+   private static int sources() {
+      for (int i = 0; i < SOURCE_SETS.length; i++) {
+         boolean same = true;
+         for (int k = 0; k < SOURCES.length; k++) {
+            same &= SOURCES[k].on() == SOURCE_SETS[i][k];
+         }
+         if (same) {
+            return i;
+         }
+      }
+      return 0;   // none on: shown as All (a mutation with no source adds nothing new)
+   }
+
+   private static void setSources(int i) {
+      for (int k = 0; k < SOURCES.length; k++) {
+         Mutation.setFlag(SOURCES[k].key(), SOURCE_SETS[i][k]);
+      }
    }
 }
