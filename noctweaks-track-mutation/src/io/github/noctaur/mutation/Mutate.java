@@ -14,6 +14,7 @@ import com.bitwig.base.async.oRV;                          // "done" callback
 import com.bitwig.flt.document.core.iface.WSA;              // a track
 import com.bitwig.flt.document.core.iface.iYN;              // something with a name
 import com.bitwig.flt.document.core.master.IbI;             // a browser item: a file and what it holds
+import com.bitwig.flt.document.core.master.TL;              // a track or group (knows its group)
 import com.bitwig.flt.document.core.master.g2L;             // a project
 import com.bitwig.flt.document.core.master.ruS;             // a project's (or group's) track list
 import com.bitwig.flt.document.core.master.zwV;             // a track
@@ -122,9 +123,13 @@ final class Mutate {
          Mutation.log("Track mutation: can't find the track's project", null);
          return;
       }
-      Object[] place = find(project.spd(), track, 0);
+      Object[] place = place(track);
       if (place == null) {
-         Mutation.log("Track mutation: can't find where the track is", null);
+         place = find(project.spd(), track, 0);
+      }
+      if (place == null) {
+         Mutation.log("Track mutation: can't find where the track is (" + track.getClass().getName() + ", "
+            + describe(track) + ")", null);
          return;
       }
       ruS list = (ruS) place[0];
@@ -449,13 +454,66 @@ final class Mutate {
       }
    }
 
+   /** The group (or the project's top level) holding the track, as Bitwig sees it, and its place there. */
+   private static Object[] place(Object track) {
+      try {
+         if (track instanceof TL t) {
+            ruS parent = t.zjb();   // the nearest group above the track; the project's top level at the top
+            if (parent != null) {
+               int i = indexIn(parent, track);
+               if (i >= 0) {
+                  return new Object[] { parent, i };
+               }
+            }
+         }
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: looking for the track's group", t);
+      }
+      return null;
+   }
+
+   private static int indexIn(ruS list, Object track) {
+      try {
+         int i = list.FzB((WSA) track);
+         if (i >= 0) {
+            return i;
+         }
+      } catch (Throwable ignored) {
+      }
+      try {
+         for (int k = 0; k < list.ugU(); k++) {
+            if (list.dvk(k) == track || list.FzB(k) == track) {
+               return k;
+            }
+         }
+      } catch (Throwable ignored) {
+      }
+      return -1;
+   }
+
+   /** For the log, when the track can't be placed: where Bitwig says it is and what the project holds. */
+   private static String describe(Object track) {
+      StringBuilder b = new StringBuilder();
+      try {
+         ruS parent = track instanceof TL t ? t.zjb() : null;
+         b.append("group ").append(parent == null ? "none" : parent.getClass().getName() + " with " + parent.ugU());
+         g2L project = project(track);
+         ruS root = project == null ? null : project.spd();
+         b.append(", top level ").append(root == null ? "none" : root.ugU() + " tracks");
+         b.append(", same root ").append(root != null && root == parent);
+      } catch (Throwable t) {
+         b.append(t);
+      }
+      return b.toString();
+   }
+
    /** The list holding the track and its place in it: the project's top level or a group, at any depth. */
    private static Object[] find(ruS list, Object track, int depth) {
       if (list == null || depth > 16) {
          return null;
       }
       try {
-         int i = list.FzB((WSA) track);
+         int i = indexIn(list, track);
          if (i >= 0) {
             return new Object[] { list, i };
          }
