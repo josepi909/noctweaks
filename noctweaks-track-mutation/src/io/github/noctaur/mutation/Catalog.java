@@ -1,24 +1,18 @@
 package io.github.noctaur.mutation;
 
-import bitwig.obf.HhZ;   // a device's kind: note to note (a note effect), note to audio (an instrument)...
-import bitwig.obf.iJW;   // Bitwig's application (its device definitions)
-
-import com.bitwig.flt.document.core.master.device.AxS;   // one of Bitwig's devices
-import com.bitwig.flt.document.core.master.device.SaG;   // a Bitwig device's definition
-
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Bitwig's own note effects, found in the installed Bitwig rather than listed by hand: every device Bitwig knows
- * (its table of device IDs) is looked up in its device definitions, and the note-to-note ones are kept with their
- * names. So a later Bitwig's new note effects are picked up too. Built once, the first time it's needed.
+ * Bitwig's own note effects. Their IDs come from the presets on this computer (each preset's header names its
+ * device and ID), with a couple known here for when none of their presets is installed. So a later Bitwig's new
+ * note effects are picked up once a preset of theirs is.
  */
 final class Catalog {
    private Catalog() {
@@ -31,25 +25,37 @@ final class Catalog {
       }
    }
 
-   private static volatile List<Dev> noteEffects;
-
    /**
-    * How far a note effect goes: 1 gentle (timing, velocity, length), 2 more (strums, repeats, harmonies), 3 a new
-    * part (arpeggios, chords from single notes). Tonal ones (that change the notes played) are marked by name.
+    * How far a note effect goes: 1 gentle (timing, velocity, length), 2 more (strums, repeats, bouncing notes), 3 a
+    * new part (arpeggios, chords from single notes). Others (routing, filters, MIDI, latches) aren't added.
     */
-   private static final Pattern TIER1 = Pattern.compile("(?i)humanize|randomize|note length|velocity curve|note delay|dribble");
-   private static final Pattern TIER2 = Pattern.compile("(?i)strum|note repeats|note echo|ricochet|stepwise");
-   private static final Pattern TIER3 = Pattern.compile("(?i)arpeggiator|multi-?note|harmonize|transpose map|note transpose");
+   private static final Pattern TIER1 = Pattern.compile("(?i)^(humanize|randomize|note length|velocity curve|note delay|dribble)$");
+   private static final Pattern TIER2 = Pattern.compile("(?i)^(strum|note repeats|note echo|ricochet|stepwise)$");
+   private static final Pattern TIER3 = Pattern.compile("(?i)^(arpeggiator|multi-?note|harmonize|transpose map|note transpose)$");
    /** Note effects that change which notes play (left out when the mutation keeps the tone). */
    private static final Pattern TONAL = Pattern.compile("(?i)harmonize|transpose|micro-?pitch|multi-?note");
 
+   /** Known here, for when no preset of them is installed. */
+   private static final Map<String, String> KNOWN = Map.of(
+      "Ricochet", "0645879b-efea-4bbe-8e41-9a176247b808",
+      "Velocity Curve", "066d0065-99a4-47da-b0f7-9468ef69c1cf");
+
+   static int tier(String name) {
+      return TIER1.matcher(name).find() ? 1 : TIER2.matcher(name).find() ? 2 : TIER3.matcher(name).find() ? 3 : 0;
+   }
+
    static List<Dev> noteEffects() {
-      List<Dev> n = noteEffects;
-      if (n == null) {
-         n = build();
-         noteEffects = n;
+      Map<String, Dev> out = new LinkedHashMap<>();
+      for (Map.Entry<String, String> e : KNOWN.entrySet()) {
+         out.put(e.getKey().toLowerCase(Locale.ROOT), new Dev(UUID.fromString(e.getValue()), e.getKey(), tier(e.getKey())));
       }
-      return n;
+      for (Library.Device d : Library.devices("note_to_note")) {
+         int t = tier(d.name());
+         if (t > 0) {
+            out.put(d.name().toLowerCase(Locale.ROOT), new Dev(d.id(), d.name(), t));
+         }
+      }
+      return new ArrayList<>(out.values());
    }
 
    static boolean tonal(Dev d) {
@@ -67,66 +73,12 @@ final class Catalog {
       return ok.isEmpty() ? null : ok.get(rnd.nextInt(ok.size()));
    }
 
-   private static List<Dev> build() {
-      long t0 = System.nanoTime();
-      List<Dev> out = new ArrayList<>();
-      List<String> other = new ArrayList<>();
-      int ids = 0, defined = 0;
-      try {
-         for (Field f : com.bitwig.flt.packaging.core.Wkj.class.getDeclaredFields()) {
-            if (!Modifier.isStatic(f.getModifiers()) || f.getType() != UUID.class) {
-               continue;
-            }
-            UUID u;
-            try {
-               f.setAccessible(true);
-               u = (UUID) f.get(null);
-            } catch (Throwable t) {
-               continue;
-            }
-            if (u == null) {
-               continue;
-            }
-            ids++;
-            try {
-               SaG def = iJW.wGc().cfM(u);
-               if (def == null) {
-                  continue;
-               }
-               defined++;
-               HhZ type = def.cM_();
-               if (type != HhZ.MRY) {   // note to note
-                  continue;
-               }
-               AxS device = AxS.TMF(u);
-               String name = device == null ? null : device.Ai();
-               if (name == null || name.isBlank()) {
-                  continue;
-               }
-               int tier = TIER1.matcher(name).find() ? 1 : TIER2.matcher(name).find() ? 2 : TIER3.matcher(name).find() ? 3 : 0;
-               if (tier == 0) {
-                  other.add(name);   // routing, filters, MIDI, latches...: not added by a mutation
-                  continue;
-               }
-               out.add(new Dev(u, name, tier));
-            } catch (Throwable t) {
-               // not a device definition Bitwig can load: skip it
-            }
+   static Dev named(String name) {
+      for (Dev d : noteEffects()) {
+         if (d.name().equalsIgnoreCase(name)) {
+            return d;
          }
-      } catch (Throwable t) {
-         Mutation.log("Track mutation: could not list Bitwig's note effects", t);
       }
-      List<String> names = new ArrayList<>();
-      for (Dev d : out) {
-         names.add(d.name() + " (" + d.tier() + ")");
-      }
-      Mutation.log("Track mutation: " + out.size() + " note effects to choose from: " + String.join(", ", names)
-         + (other.isEmpty() ? "" : "; left out: " + String.join(", ", other)) + " (" + ids + " device IDs, " + defined
-         + " definitions, " + (System.nanoTime() - t0) / 1_000_000 + " ms)", null);
-      return out;
-   }
-
-   static String lower(String s) {
-      return s == null ? "" : s.toLowerCase(Locale.ROOT);
+      return null;
    }
 }

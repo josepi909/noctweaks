@@ -1,7 +1,6 @@
 package io.github.noctaur.mutation;
 
 import bitwig.obf.HhZ;   // a device's kind: audio to audio (an effect), note to audio (an instrument)...
-import bitwig.obf.iJW;   // Bitwig's application (folders)
 
 import java.io.File;
 import java.util.ArrayDeque;
@@ -100,7 +99,6 @@ final class Pool {
       fx("Delay-2", "71539d5d-1c7a-4dac-8f74-29e23b89b599", "delay"),
       fx("Delay-4", "f95a0e18-5a8b-4f53-93ad-8be73fd668bd", "delay"),
       fx("Echo", "43c102c9-ce32-4dd8-b207-f0831733b17b", "delay"),
-      fx("Ricochet", "0645879b-efea-4bbe-8e41-9a176247b808", "delay"),
       fx("Reverb", "5a1cb339-1c4a-4cc7-9cae-bd7a2058153d", "reverb"),
       fx("Convolution", "528f7939-87c0-4997-8e71-6331d2eee388", "reverb"),
       fx("Chorus", "d275f9a6-0e4a-409c-9dc4-d74af90bc7ae", "modulation"),
@@ -164,7 +162,6 @@ final class Pool {
          Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
       add(out, "Bit-8", "lofi", List.of(Recipe.of("rate|sampl|downs|decim", 0.45, 0.9), Recipe.of("bit|quant", 0.3, 0.8),
          Recipe.of("mix|dry/wet|^wet$", 0.35, 0.8)));
-      add(out, "Ricochet", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
       add(out, "Ring-Mod", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.15, 0.45)));
       add(out, "Freq Shifter", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.2, 0.5)));
       add(out, "Pitch Shifter", "granular", List.of(Recipe.of("grain", 0.0, 0.3), Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
@@ -346,94 +343,50 @@ final class Pool {
          + "|wrapper|shell|test|noise gen|signal gen|sidechain|midi|kontakt|komplete kontrol|vocoder|reaktor|scaler|router|link).*");
    }
 
-   // ------------------------------------------------------------------ mutation presets
+   // ------------------------------------------------------------------ presets
 
    private static volatile List<Fx> presets;
 
+   /** Bitwig's devices that only route, measure or test: their presets aren't added. */
+   private static final Pattern NOT_ADDED = Pattern.compile("(?i)^(tool|tuner|oscilloscope|spectrum|test tone|dc offset|"
+      + "hw .*|audio receiver|note receiver|audio mod|.*split|mid-side split|stereo split|fx selector|peak limiter|replacer)$");
+
+   private static final Pattern GLITCH_WORDS = Pattern.compile("(?i)(glitch|stutter|repeat|retrigger|buffer|chop|slice|"
+      + "gate|granul|grain|lo-?fi|crush|bitcrush|decimat|tape stop|scatter|broken|mangl)");
+
    /**
-    * The user's mutation presets: .bwpreset files in NocTweaks' own folder (LOCALAPPDATA/NocTweaks/Track
-    * Mutation/Presets) or anywhere in Bitwig's library folders with "mutation" in their path. An FX Grid patch saved
-    * as a preset there becomes something a mutation can add; words in its name (or folder) give its category.
+    * Presets of Bitwig's audio effects on this computer (the installed sound packages and the library), and the
+    * user's mutation presets: each a device with its sound designed, the kind a mutation can add. The kind comes
+    * from words in the preset's name first (a "Stutter Gate" Chain is a glitch), then from its device.
     */
    static List<Fx> presets() {
       List<Fx> p = presets;
-      if (p == null) {
-         p = scanPresets();
-         presets = p;
+      if (p != null) {
+         return p;
       }
-      return p;
-   }
-
-   static File presetFolder() {
-      String base = System.getenv("LOCALAPPDATA");
-      File root = base == null ? new File(System.getProperty("user.home"), ".noctweaks") : new File(base, "NocTweaks");
-      return new File(root, "Track Mutation" + File.separator + "Presets");
-   }
-
-   private static List<Fx> scanPresets() {
-      long t0 = System.nanoTime();
-      Map<String, Fx> byPath = new LinkedHashMap<>();
-      File own = presetFolder();
-      try {
-         own.mkdirs();
-      } catch (Throwable ignored) {
+      if (!Library.ready()) {
+         Library.start();
+         return List.of();   // still being read: next time
       }
-      List<File> roots = new ArrayList<>();
-      roots.add(own);
-      for (Folder f : new Folder[] { iJW::Nnn, iJW::dvk, iJW::fFs }) {
-         try {
-            File d = f.get();
-            if (d != null && d.isDirectory()) {
-               roots.add(d);
-            }
-         } catch (Throwable ignored) {
+      List<Fx> out = new ArrayList<>();
+      for (Library.Preset x : Library.presets()) {
+         if (!"audio_to_audio".equals(x.type()) || !(x.bitwig() || x.own()) || NOT_ADDED.matcher(x.device()).matches()) {
+            continue;
          }
-      }
-      roots.add(new File(System.getProperty("user.home"), "Documents" + File.separator + "Bitwig Studio"));
-      int visited = 0;
-      for (File root : roots) {
-         boolean all = root.equals(own);
-         Deque<Object[]> work = new ArrayDeque<>();
-         work.push(new Object[] { root, 0 });
-         while (!work.isEmpty() && visited < 60000) {
-            Object[] w = work.pop();
-            File dir = (File) w[0];
-            int d = (Integer) w[1];
-            File[] kids = dir.listFiles();
-            if (kids == null) {
-               continue;
+         String category;
+         if (GLITCH_WORDS.matcher(x.name()).find()) {
+            category = category(x.name());
+            if (!GLITCHY.contains(category)) {
+               category = "glitch";
             }
-            for (File k : kids) {
-               visited++;
-               if (k.isDirectory()) {
-                  if (d < 8 && !k.getName().startsWith(".")) {
-                     work.push(new Object[] { k, d + 1 });
-                  }
-               } else if (k.getName().toLowerCase(Locale.ROOT).endsWith(".bwpreset")) {
-                  String path = k.getAbsolutePath();
-                  String low = path.toLowerCase(Locale.ROOT);
-                  if ((all || low.contains("mutation")) && !byPath.containsKey(low)) {
-                     String name = k.getName().replaceAll("(?i)\\.bwpreset$", "");
-                     String words = name + " " + k.getParentFile().getName();
-                     byPath.put(low, new Fx(name, category(words), null, null, null, k, "preset", Source.PRESET, null));
-                  }
-               }
-            }
+         } else {
+            Fx native_ = bitwig(x.device());
+            category = native_ != null ? native_.category : category(x.name() + " " + x.device() + " " + x.category());
          }
+         out.add(new Fx(x.name(), category, null, null, null, x.file(), x.device(), Source.PRESET, null));
       }
-      List<Fx> out = new ArrayList<>(byPath.values());
-      Mutation.log("Track mutation: " + out.size() + " mutation preset(s) found (" + visited + " files looked at in "
-         + (System.nanoTime() - t0) / 1_000_000 + " ms; your own folder: " + own + ")", null);
+      presets = out;
       return out;
-   }
-
-   private interface Folder {
-      File get() throws Throwable;
-   }
-
-   static void rescanAll() {
-      plugins = null;
-      presets = null;
    }
 
    // ------------------------------------------------------------------ picking
@@ -447,6 +400,11 @@ final class Pool {
     * each source weighted about evenly whatever its size. {@code glitch} asks for a glitch or stutter effect.
     */
    static Fx pick(Random rnd, From from, Set<String> used, boolean glitch) {
+      return pick(rnd, from, used, glitch, null);
+   }
+
+   /** As above, only from these categories (null: any). */
+   static Fx pick(Random rnd, From from, Set<String> used, boolean glitch, Set<String> allowed) {
       List<List<Fx>> sources = new ArrayList<>();
       if (from.bitwig()) {
          sources.add(glitch ? bitwigGlitches() : BITWIG);
@@ -465,6 +423,9 @@ final class Pool {
                continue;
             }
             if (!glitch && from.keepTone() && f.tonal()) {
+               continue;
+            }
+            if (!glitch && allowed != null && !allowed.contains(f.category)) {
                continue;
             }
             ok.add(f);

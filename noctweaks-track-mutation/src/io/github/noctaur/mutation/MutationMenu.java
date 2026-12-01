@@ -1,6 +1,7 @@
 package io.github.noctaur.mutation;
 
 import bitwig.obf.AQw;   // a value a menu checkbox row shows and sets
+import bitwig.obf.VGL;   // Bitwig's value-changed event
 import bitwig.obf.dKW;   // a menu
 import bitwig.obf.foz;   // a value listener
 
@@ -32,14 +33,18 @@ final class MutationMenu {
    static final Option GLITCH = new Option("glitch", "Add Glitch and Stutter", false);
    static final Option USE_BITWIG = new Option("use-bitwig", "Use Bitwig's Devices", true);
    static final Option USE_PLUGINS = new Option("use-plugins", "Use My Plug-ins", true);
-   static final Option USE_PRESETS = new Option("use-presets", "Use My Mutation Presets", true);
+   static final Option USE_PRESETS = new Option("use-presets", "Use Presets (Bitwig's and Mine)", true);
 
    private static final List<List<Option>> SECTIONS = List.of(
       List.of(CHANGE_SETTINGS, KEEP_TONE),
       List.of(ADD_EFFECTS, REPLACE_EFFECTS, NOTE_EFFECTS, GLITCH),
       List.of(USE_BITWIG, USE_PLUGINS, USE_PRESETS));
 
+   static final List<Option> ALL = List.of(CHANGE_SETTINGS, KEEP_TONE, ADD_EFFECTS, REPLACE_EFFECTS, NOTE_EFFECTS, GLITCH,
+      USE_BITWIG, USE_PLUGINS, USE_PRESETS);
+
    static void fill(dKW sub) {
+      Library.start();   // presets read in the background, ready by the time they're needed
       List<WSA> tracks = MutationActions.current();
       for (Mutate.Amount a : Mutate.Amount.values()) {
          sub.cfM(a.label + (a.hint.isEmpty() ? "" : " (" + a.hint + ")"), () -> Mutate.start(tracks, a));
@@ -69,10 +74,12 @@ final class MutationMenu {
 
       @Override
       public void setBoolValue(boolean b) {
+         boolean old = option.on();
          Mutation.setFlag(option.key(), b);
+         VGL event = new VGL(this, old, b);   // what Bitwig's rows listen for
          for (foz l : listeners) {
             try {
-               l.eventOccurred(this);
+               l.eventOccurred(event);
             } catch (Throwable t) {
                Mutation.log("Track mutation: menu", t);
             }

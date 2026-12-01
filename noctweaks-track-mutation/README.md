@@ -13,14 +13,20 @@ the copy is mutated, so the original is never changed.
 
 ### Options
 
-The checkboxes under the amounts choose what a mutation may do. They're kept between sessions.
+The checkboxes under the amounts choose what a mutation may do. They're kept between sessions. Bitwig closes a
+menu on every click, so to change several at once use the **Track Mutation** block at the bottom of the Track
+Inspector: the same options as Off/On rows, and what the last mutation did.
 
 - **Change Settings** (on): nudges the settings of every device on the copy, Bitwig's devices and your
   plug-ins alike (VST2, VST3, CLAP), inside chains and layers too. Output levels, bypass and MIDI CC are
-  left alone.
+  left alone, and nothing is made louder: gains and levels only go down, drive only a little up, feedback and
+  resonance stay clear of the top.
 - **Keep the Tone** (on): pitch, tuning, transpose and octave settings stay, and new devices that shift
   pitch (Pitch Shifter, Freq Shifter, Ring-Mod, harmonizing note effects) are left out.
-- **Add Effects** (on): Medium sometimes adds an effect at the end of the chain, Strong one, Wild one or two.
+- **Add Effects** (on): Medium usually adds an effect at the end of the chain, Strong one, Wild one or two.
+  Light and Medium add effects that colour a sound (EQ, filters, modulation, delays, reverbs), Strong adds
+  distortion too, Wild anything. A track with few settings to move (a plug-in that shows Bitwig only a few)
+  gets an effect more.
 - **Replace Effects**: swaps some of the track's effects (Bitwig's, and plug-ins Bitwig has scanned) for
   others of the same kind: a delay for another delay.
 - **Add Note Effects** (instrument tracks): adds a note effect before the instrument. Light picks timing and
@@ -31,7 +37,9 @@ The checkboxes under the amounts choose what a mutation may do. They're kept bet
   more are recognised), one of your mutation presets, or a kit made from Bitwig's devices (a gate from
   Tremolo, buffer repeats from Delay-1, crushing from Bit-8...). On instrument tracks it's sometimes Note
   Repeats.
-- **Use Bitwig's Devices**, **Use My Plug-ins**, **Use My Mutation Presets**: where new devices come from.
+- **Use Bitwig's Devices**, **Use My Plug-ins**, **Use Presets (Bitwig's and Mine)**: where new devices come
+  from. Presets are the presets of Bitwig's audio effects in your installed sound packages and library (read
+  in the background the first time the menu opens), and your mutation presets.
 
 ### Mutation presets
 
@@ -46,7 +54,7 @@ name or folder, and mutations can add it. Words in its name give it a kind: "Gli
 - No modulators (LFOs and so on) or layers yet; presets aren't swapped yet.
 - It doesn't listen to the result yet: "similarity" is set by the amount and Keep the Tone.
 - A plug-in's settings are the ones Bitwig shows for it; a plug-in that reports few to Bitwig changes little.
-- Plug-in presets (.bwpreset of a plug-in) aren't used as mutation presets yet, only presets of Bitwig's devices.
+- Plug-in presets (.bwpreset of a plug-in) aren't used yet, only presets of Bitwig's devices.
 
 ## Bitwig versions
 

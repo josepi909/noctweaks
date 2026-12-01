@@ -63,10 +63,10 @@ final class Mutate {
 
    /** How much a mutation changes. */
    enum Amount {
-      LIGHT("Light", "close to the original", 0.35, 0.05, 0.00, 0.00, 0, 1, 0.15, 0.15, 0.30),
-      MEDIUM("Medium", "", 0.55, 0.12, 0.04, 0.05, 1, 2, 0.25, 0.25, 0.45),
-      STRONG("Strong", "", 0.75, 0.24, 0.12, 0.10, 1, 3, 0.40, 0.35, 0.60),
-      WILD("Wild", "traces of the original", 0.95, 0.42, 0.25, 0.25, 2, 3, 0.60, 0.45, 0.80);
+      LIGHT("Light", "close to the original", 0.35, 0.05, 0.00, 0.00, 0, 1, 0.15, 0.10, 0.25),
+      MEDIUM("Medium", "", 0.55, 0.11, 0.04, 0.03, 1, 2, 0.25, 0.15, 0.35),
+      STRONG("Strong", "", 0.70, 0.19, 0.10, 0.06, 1, 3, 0.40, 0.25, 0.50),
+      WILD("Wild", "traces of the original", 0.95, 0.38, 0.22, 0.20, 2, 3, 0.60, 0.35, 0.70);
 
       final String label;
       final String hint;
@@ -95,6 +95,21 @@ final class Mutate {
          this.mixHi = mixHi;
       }
    }
+
+   /**
+    * The kinds of effect each amount adds: Light and Medium keep to effects that colour a sound without changing what
+    * it is; Strong adds distortion; Wild anything. Glitch and Stutter adds its own whatever the amount.
+    */
+   static final Set<String> GENTLE = Set.of("eq", "filter", "modulation", "delay", "reverb", "space", "dynamics");
+   static final Set<String> STRONGER = Set.of("eq", "filter", "modulation", "delay", "reverb", "space", "dynamics",
+      "distortion", "other");
+
+   static Set<String> allowed(Amount a) {
+      return a == Amount.WILD ? null : a == Amount.STRONG ? STRONGER : GENTLE;
+   }
+
+   /** What the last mutation did, for the Inspector. */
+   static volatile String lastSummary = "";
 
    /** The amount of the last mutation (for Repeat Last Mutation), Medium at first. */
    static Amount last() {
@@ -127,6 +142,7 @@ final class Mutate {
 
    static void start(List<WSA> tracks, Amount amount) {
       Mutation.setText("last-amount", amount.name());
+      Library.start();
       for (WSA track : tracks) {
          try {
             copy(track, amount, new Random().nextLong());
@@ -256,11 +272,18 @@ final class Mutate {
                addGlitch(chain, amount, rnd, o, categories, added, later);
             }
          }
-         if (o.addEffects && amount.effects > 0) {
-            int n = amount == Amount.MEDIUM ? (rnd.nextDouble() < 0.5 ? 1 : 0)
-               : amount == Amount.WILD ? 1 + rnd.nextInt(amount.effects) : amount.effects;
+         // a track with few settings to move (a plug-in that shows Bitwig only a few) gets an effect more,
+         // so that Light and Medium are still heard
+         boolean few = seen[0] < 8;
+         if (o.addEffects && (amount.effects > 0 || few)) {
+            int n = switch (amount) {
+               case LIGHT -> few ? 1 : 0;
+               case MEDIUM -> few || rnd.nextDouble() < 0.6 ? 1 : 0;
+               case STRONG -> few ? 2 : 1;
+               case WILD -> 1 + rnd.nextInt(2);
+            };
             for (int i = 0; i < n; i++) {
-               Pool.Fx fx = Pool.pick(rnd, o.from, categories, false);
+               Pool.Fx fx = Pool.pick(rnd, o.from, categories, false, allowed(amount));
                if (fx == null) {
                   break;
                }
@@ -288,6 +311,7 @@ final class Mutate {
       Mutation.log("Track mutation: " + amount.label + " mutation of " + name + " (seed " + seed + "): " + moved[0] + " of "
          + seen[0] + " settings changed on " + devices[0] + " device(s)"
          + (added.isEmpty() ? "" : "; added " + String.join(", ", added)), null);
+      lastSummary = amount.label + ": " + moved[0] + " settings" + (added.isEmpty() ? "" : ", added " + String.join(", ", added));
    }
 
    private interface DeviceVisitor {
@@ -326,7 +350,26 @@ final class Mutate {
    private static List<Object> parameters(xlG d) {
       try {
          if (d instanceof cEc plugin) {
-            return new ArrayList<Object>(plugin.Mph().vpw());
+            // a plug-in's settings are in several of Bitwig's lists (the ones it shows, the ones it has
+            // seen change...): all of them, once each
+            Set<Object> all = Collections.newSetFromMap(new IdentityHashMap<>());
+            List<Object> out = new ArrayList<>();
+            var host = plugin.Mph();
+            for (java.util.function.Supplier<List<?>> list : List.<java.util.function.Supplier<List<?>>>of(
+                  host::vpw, host::Mph, host::MDw, host::OXY, host::VpW)) {
+               try {
+                  List<?> l = list.get();
+                  if (l != null) {
+                     for (Object o : l) {
+                        if (o instanceof EBm && all.add(o)) {
+                           out.add(o);
+                        }
+                     }
+                  }
+               } catch (Throwable ignored) {
+               }
+            }
+            return out;
          }
          if (d instanceof Oug bitwig) {
             return new ArrayList<Object>(bitwig.puu().SQN());
@@ -351,7 +394,7 @@ final class Mutate {
             continue;
          }
          try {
-            if (move(param, amount, rnd)) {
+            if (move(param, name, amount, rnd)) {
                moved[0]++;
             }
          } catch (Throwable t) {
@@ -360,13 +403,36 @@ final class Mutate {
       }
    }
 
+   /** Levels and gains: a mutation may turn these down, never up (so nothing gets louder than it was). */
+   private static final Pattern LOUDER = Pattern.compile("(?i)(^pre$|^post$|\\b(pre|post)[ -]?(gain|level|amp)|gain|boost|"
+      + "make-?up|trim|\\blevel\\b|volume|^out|output|loud|^amp$|amplitude)");
+   /** Drive and the like: only a little up. Feedback and resonance: a little up, and not near the top. */
+   private static final Pattern DRIVE = Pattern.compile("(?i)(drive|saturat|distort|overdrive|heat|crunch|fuzz|clip|warmth)");
+   private static final Pattern RUNAWAY = Pattern.compile("(?i)(feedback|regen|resonan|^res$|^reso|^q$)");
+
+   /** A new value kept safe for its kind: never louder, a little more drive, feedback that can't run away. */
+   private static double safe(String name, double v, double n, double lo, double hi) {
+      String t = name == null ? "" : name.trim();
+      double span = hi - lo;
+      if (LOUDER.matcher(t).find() && !t.toLowerCase(Locale.ROOT).contains("reduction")) {
+         return Math.min(n, v);
+      }
+      if (DRIVE.matcher(t).find()) {
+         return Math.min(n, v + 0.08 * span);
+      }
+      if (RUNAWAY.matcher(t).find()) {
+         return Math.min(Math.min(n, v + 0.12 * span), Math.max(v, lo + 0.85 * span));
+      }
+      return n;
+   }
+
    /** Moves one setting; true if it changed. */
-   private static boolean move(bDH p, Amount amount, Random rnd) {
+   private static boolean move(bDH p, String name, Amount amount, Random rnd) {
       if (p instanceof EBm plugin) {   // plug-in parameter, 0..1
          aL r = plugin.brP();
          double lo = r == null ? 0 : r.wGc(), hi = r == null ? 1 : r.qoU();
          double v = plugin.hUR();
-         double n = next(v, lo, hi, amount, rnd);
+         double n = safe(name, v, next(v, lo, hi, amount, rnd), lo, hi);
          if (n != v) {
             plugin.Ucl(n);
             return true;
@@ -383,7 +449,7 @@ final class Mutate {
             return false;
          }
          double v = num.iCS();
-         double n = next(v, lo, hi, amount, rnd);
+         double n = safe(name, v, next(v, lo, hi, amount, rnd), lo, hi);
          if (n != v) {
             num.d_(n);
             return true;
@@ -459,7 +525,7 @@ final class Mutate {
             } else if (low.equals("mix") || low.contains("dry/wet") || low.equals("wet") || low.contains("dry wet")) {
                set(param, amount.mixLo + rnd.nextDouble() * (amount.mixHi - amount.mixLo));
             } else if (!skip(name, o.keepTone) && rnd.nextDouble() < amount.share) {
-               move(param, amount, rnd);
+               move(param, name, amount, rnd);
             }
          } catch (Throwable ignored) {
          }
@@ -632,7 +698,10 @@ final class Mutate {
             continue;
          }
          try {
-            AxS d = AxS.lYc(dev.uuid());
+            AxS d = notePreset(dev, rnd);
+            if (d == null) {
+               d = AxS.lYc(dev.uuid());
+            }
             int at = chain.HL().indexOf(instrument);
             chain.cfM(d, Math.max(0, at));
             added.add(dev.toString());
@@ -641,6 +710,27 @@ final class Mutate {
             Mutation.log("Track mutation: could not add " + dev, t);
          }
       }
+   }
+
+   /** Sometimes one of the note effect's presets (an arpeggio pattern, a strum...) rather than its default. */
+   private static AxS notePreset(Catalog.Dev dev, Random rnd) {
+      List<Library.Preset> ps = Library.presetsOf(dev.name());
+      if (ps.isEmpty() || rnd.nextDouble() < 0.4) {
+         return null;
+      }
+      Library.Preset p = ps.get(rnd.nextInt(ps.size()));
+      try {
+         lUL content = lUL.cfM(p.file()).ODA();
+         if (content instanceof uMW device) {
+            AxS made = AxS.cfM(device, p.file());
+            if (made != null && kind(made) == HhZ.MRY) {
+               return made;
+            }
+         }
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: could not read " + p.file(), t);
+      }
+      return null;
    }
 
    /**
@@ -652,7 +742,7 @@ final class Mutate {
       xlG instrument = instrument(chain);
       if (instrument != null && o.from.bitwig() && rnd.nextDouble() < 0.3) {
          for (Catalog.Dev dev : Catalog.noteEffects()) {
-            if (dev.name().toLowerCase(Locale.ROOT).contains("note repeats")) {
+            if (dev.name().toLowerCase(Locale.ROOT).matches("note repeats|ricochet")) {
                try {
                   AxS d = AxS.lYc(dev.uuid());
                   chain.cfM(d, Math.max(0, chain.HL().indexOf(instrument)));
@@ -700,7 +790,12 @@ final class Mutate {
          if (fx.source == Pool.Source.PRESET) {
             lUL content = lUL.cfM(fx.preset).ODA();   // the preset file, read as Bitwig reads it
             if (content instanceof uMW device) {
-               return AxS.cfM(device, fx.preset);   // a preset of one of Bitwig's devices (an FX Grid patch...)
+               AxS made = AxS.cfM(device, fx.preset);   // a preset of one of Bitwig's devices (an FX Grid patch...)
+               if (made != null && kind(made) != HhZ.cfM) {
+                  Mutation.log("Track mutation: " + fx + " isn't an audio effect; not added", null);
+                  return null;
+               }
+               return made;
             }
             Mutation.log("Track mutation: " + fx.preset + " isn't a preset of one of Bitwig's devices ("
                + (content == null ? "empty" : content.getClass().getName()) + "); plug-in presets aren't used yet", null);
