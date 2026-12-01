@@ -36,4 +36,21 @@ final class Mutation {
          log("Track mutation: could not save " + key, t);
       }
    }
+
+   static String text(String key, String def) {
+      try {
+         return MOD.settings().get(key, def);
+      } catch (Throwable t) {
+         return def;
+      }
+   }
+
+   static void setText(String key, String value) {
+      try {
+         MOD.settings().put(key, value);
+         MOD.settings().flush();
+      } catch (Throwable t) {
+         log("Track mutation: could not save " + key, t);
+      }
+   }
 }

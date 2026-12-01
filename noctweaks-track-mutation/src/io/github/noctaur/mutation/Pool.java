@@ -1,54 +1,96 @@
 package io.github.noctaur.mutation;
 
 import bitwig.obf.HhZ;   // a device's kind: audio to audio (an effect), note to audio (an instrument)...
+import bitwig.obf.iJW;   // Bitwig's application (folders)
 
+import java.io.File;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
- * The effects a mutation can add: Bitwig's own audio effects (by their device UUIDs) and the audio-effect
- * plug-ins Bitwig has scanned (from its plug-in caches: CLAP, VST3, VST2, best format first), each with a
- * rough category from its name so a mutation can avoid stacking two of a kind.
+ * What a mutation can add: Bitwig's own audio effects (by their device UUIDs), the audio-effect plug-ins Bitwig
+ * has scanned (CLAP, VST3, VST2, best format first) and the user's own mutation presets (.bwpreset files, such as
+ * FX Grid patches). Each gets a category from its name and details, with a table of well-known plug-ins (glitch
+ * and stutter plug-ins among them) so the mod knows what an installed plug-in does.
  */
 final class Pool {
    private Pool() {
    }
 
-   /** One effect: Bitwig's (uuid) or a plug-in (item: its metadata, file: what holds it). */
+   enum Source {
+      BITWIG, PLUGIN, PRESET
+   }
+
+   /** One effect: Bitwig's (uuid), a plug-in (item: its metadata, file: what holds it) or a preset file. */
    static final class Fx {
       final String name;
       final String category;
       final UUID uuid;
-      final Object item;   // the plug-in's metadata (LQR: g2L VST3, tfK CLAP, f3y VST2)
+      final Object item;   // the plug-in's metadata (LQR)
       final Object file;   // the plug-in file's metadata (iyP)
+      final File preset;   // a .bwpreset
       final String format;
+      final Source source;
+      /** Settings to start from: name pattern, then the share of its range to land in (from, to). */
+      final List<Recipe> recipe;
 
-      Fx(String name, String category, UUID uuid, Object item, Object file, String format) {
+      Fx(String name, String category, UUID uuid, Object item, Object file, File preset, String format, Source source,
+         List<Recipe> recipe) {
          this.name = name;
          this.category = category;
          this.uuid = uuid;
          this.item = item;
          this.file = file;
+         this.preset = preset;
          this.format = format;
+         this.source = source;
+         this.recipe = recipe == null ? List.of() : recipe;
       }
 
       boolean plugin() {
-         return uuid == null;
+         return source == Source.PLUGIN;
+      }
+
+      boolean glitch() {
+         return GLITCHY.contains(category);
+      }
+
+      /** Changes pitch or tuning: left out when the mutation keeps the tone (unless glitches are asked for). */
+      boolean tonal() {
+         return category.equals("pitch");
+      }
+
+      Fx withRecipe(List<Recipe> r) {
+         return new Fx(name, category, uuid, item, file, preset, format, source, r);
       }
 
       @Override
       public String toString() {
-         return name + (plugin() ? " (" + format + ")" : "") + " [" + category + "]";
+         return name + (source == Source.BITWIG ? "" : " (" + format + ")") + " [" + category + "]";
       }
    }
 
+   /** A setting to start a new device from: parameters whose name matches land between from and to (shares). */
+   record Recipe(Pattern name, double from, double to) {
+      static Recipe of(String regex, double from, double to) {
+         return new Recipe(Pattern.compile("(?i)" + regex), from, to);
+      }
+   }
+
+   /** The categories that count as glitch and stutter. */
+   static final Set<String> GLITCHY = Set.of("glitch", "stutter", "gate", "granular", "lofi");
+
    private static Fx fx(String name, String uuid, String category) {
-      return new Fx(name, category, UUID.fromString(uuid), null, null, "Bitwig");
+      return new Fx(name, category, UUID.fromString(uuid), null, null, null, "Bitwig", Source.BITWIG, null);
    }
 
    /** Bitwig's own audio effects worth adding (no routing, analysis or sidechain-only devices). */
@@ -70,9 +112,9 @@ final class Pool {
       fx("Phase-4", "252723bf-68a6-4ee6-81f8-95ba4d0fb467", "modulation"),
       fx("Tremolo", "f3b90fff-402b-4187-9aab-620f441577b9", "modulation"),
       fx("Rotary", "8fc25e70-b92b-4096-8270-42e492df501a", "modulation"),
-      fx("Ring-Mod", "374feaeb-c785-4243-9d08-3f9099b4c0cb", "modulation"),
-      fx("Freq Shifter", "7ec87fdf-0bf8-42e7-b54b-5d8b68e330b1", "modulation"),
-      fx("Freq Shifter+", "eb28831d-2478-4918-bd51-bcc1ff4c7eed", "modulation"),
+      fx("Ring-Mod", "374feaeb-c785-4243-9d08-3f9099b4c0cb", "pitch"),
+      fx("Freq Shifter", "7ec87fdf-0bf8-42e7-b54b-5d8b68e330b1", "pitch"),
+      fx("Freq Shifter+", "eb28831d-2478-4918-bd51-bcc1ff4c7eed", "pitch"),
       fx("Distortion", "b5b2b08e-730e-4192-be71-f572ceb5069b", "distortion"),
       fx("Saturator", "93d11348-86ae-4ead-9fe7-84ac03b9369c", "distortion"),
       fx("Bit-8", "43875255-6f1f-4d54-a5ad-c45bff793477", "distortion"),
@@ -98,9 +140,106 @@ final class Pool {
       fx("Focus", "42208fc5-02fd-42b4-9681-a8fadb46575f", "dynamics"),
       fx("Blur", "72a3018d-788b-472c-b1d7-16419d00f4c6", "space"),
       fx("Dual Pan", "c94820f8-3779-438b-a85b-868e57b746cc", "space"),
-      fx("Pitch Shifter", "384fe469-6023-4f69-9560-e0c2eec2da49", "space"),
-      fx("Micro-pitch", "4ac40334-99cc-43a3-b693-f3dc63211f0c", "space")
+      fx("Pitch Shifter", "384fe469-6023-4f69-9560-e0c2eec2da49", "pitch")
    );
+
+   static Fx bitwig(String name) {
+      for (Fx f : BITWIG) {
+         if (f.name.equals(name)) {
+            return f;
+         }
+      }
+      return null;
+   }
+
+   /**
+    * Glitch and stutter kits made from Bitwig's own devices, for when no glitch plug-in is installed (or plug-ins
+    * aren't used): each is a device with settings to start from, nudged by the mutation after.
+    */
+   static List<Fx> bitwigGlitches() {
+      List<Fx> out = new ArrayList<>();
+      add(out, "Tremolo", "gate", List.of(Recipe.of("depth|amount", 0.85, 1.0), Recipe.of("shape|wave|form", 0.65, 1.0),
+         Recipe.of("rate|speed|freq", 0.45, 0.85)));
+      add(out, "Delay-1", "stutter", List.of(Recipe.of("feedback|fb", 0.68, 0.93), Recipe.of("^time|delay time|^delay$", 0.02, 0.22),
+         Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
+      add(out, "Bit-8", "lofi", List.of(Recipe.of("rate|sampl|downs|decim", 0.45, 0.9), Recipe.of("bit|quant", 0.3, 0.8),
+         Recipe.of("mix|dry/wet|^wet$", 0.35, 0.8)));
+      add(out, "Ricochet", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
+      add(out, "Ring-Mod", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.15, 0.45)));
+      add(out, "Freq Shifter", "glitch", List.of(Recipe.of("mix|dry/wet|^wet$", 0.2, 0.5)));
+      add(out, "Pitch Shifter", "granular", List.of(Recipe.of("grain", 0.0, 0.3), Recipe.of("mix|dry/wet|^wet$", 0.3, 0.6)));
+      return out;
+   }
+
+   private static void add(List<Fx> out, String name, String category, List<Recipe> recipe) {
+      Fx f = bitwig(name);
+      if (f != null) {
+         out.add(new Fx(f.name, category, f.uuid, null, null, null, "Bitwig kit", Source.BITWIG, recipe));
+      }
+   }
+
+   // ------------------------------------------------------------------ what plug-ins do
+
+   /**
+    * Well-known plug-ins and what they do, by words in their name (and maker). Checked before the general word
+    * rules, so "Infiltrator" is a glitch plug-in, not "other".
+    */
+   private static final Map<Pattern, String> KNOWN = new LinkedHashMap<>();
+
+   static {
+      known("infiltrator|glitch ?2?\\b|dblue|effectrix|turnado|looperator|artillery|stutter ?edit|fracture|hysteresis"
+         + "|quadrant|subvert|buffer ?override|skidder|replicant|beat ?repeat|glitchbox|sugar ?bytes|data ?mosh|backmask"
+         + "|break ?tweaker|beatformer|kick ?ass glitch|cryogen|tantra|stutter|glitch", "glitch");
+      known("shaperbox|volumeshaper|timeshaper|filtershaper|gross ?beat|halftime|tremolator|lfo ?tool|kickstart"
+         + "|trance ?gate|gater|slicer|chopper", "gate");
+      known("portal|crystallizer|granul|grain|emergence|quanta|arbhar|mangle", "granular");
+      known("rc-?20|retro ?color|vinyl|lo-?fi|lofi|sketch ?cassette|wow ?&? ?flutter|tape ?stop|decimat|krush|bitcrush"
+         + "|redux|camelcrusher", "lofi");
+      known("little ?alterboy|alterboy|micropitch|pitch|harmoniz|octaver|whammy|freq ?shift|ring ?mod", "pitch");
+      known("valhalla ?(vintage|room|plate|supermassive|shimmer)|raum|pro-?r|seventh ?heaven|blackhole|cloudseed", "reverb");
+      known("echoboy|valhalla ?delay|h-?delay|timeless|replika|deelay|ricochet|tal-?dub|supercharger", "delay");
+      known("decapitator|saturn|trash|ott\\b|devil-?loc|thermal|fuzz|radiator", "distortion");
+      known("movement|panman|microshift|dimension|chorus|flanger|phaser|vibrato|rotary", "modulation");
+   }
+
+   private static void known(String regex, String category) {
+      KNOWN.put(Pattern.compile("(?i)(" + regex + ")"), category);
+   }
+
+   /** A category from words in a name and its details. */
+   static String category(String text) {
+      String t = text == null ? "" : text.toLowerCase(Locale.ROOT);
+      for (Map.Entry<Pattern, String> e : KNOWN.entrySet()) {
+         if (e.getKey().matcher(t).find()) {
+            return e.getValue();
+         }
+      }
+      if (t.matches(".*(reverb|verb|room|hall|plate|shimmer|convol).*")) {
+         return "reverb";
+      }
+      if (t.matches(".*(delay|echo|tape|dub|ping|pong).*")) {
+         return "delay";
+      }
+      if (t.matches(".*(chorus|flang|phas|trem|vibrato|rotary|leslie|ensemble|modul|wobble|lfo).*")) {
+         return "modulation";
+      }
+      if (t.matches(".*(dist|drive|satur|fuzz|crush|bit|amp|clip|tube|heat|grit|destroy).*")) {
+         return "distortion";
+      }
+      if (t.matches(".*(filter|ladder|formant|wah|resonat|comb).*")) {
+         return "filter";
+      }
+      if (t.matches(".*(\\beq\\b|equal|tone|tilt|eq[0-9]).*")) {
+         return "eq";
+      }
+      if (t.matches(".*(comp|limit|dynamic|transient|expand|glue|squash).*")) {
+         return "dynamics";
+      }
+      if (t.matches(".*(freeze|stereo|width|imager|pan|space).*")) {
+         return "space";
+      }
+      return "other";
+   }
 
    // ------------------------------------------------------------------ plug-ins
 
@@ -171,7 +310,7 @@ final class Pool {
                   if (byName.containsKey(key) || skip(key)) {
                      continue;
                   }
-                  byName.put(key, new Fx(name.trim(), category(key + " " + extra(item)), null, item, f, format));
+                  byName.put(key, new Fx(name.trim(), category(key + " " + extra(item)), null, item, f, null, format, Source.PLUGIN, null));
                } catch (Throwable t) {
                   // one odd entry: skip it
                }
@@ -207,51 +346,183 @@ final class Pool {
          + "|wrapper|shell|test|noise gen|signal gen|sidechain|midi|kontakt|komplete kontrol|vocoder|reaktor|scaler|router|link).*");
    }
 
-   /** A rough category from words in a plug-in's name and details. */
-   static String category(String text) {
-      String t = text.toLowerCase(Locale.ROOT);
-      if (t.matches(".*(reverb|verb|room|hall|plate|space|shimmer|convol).*")) {
-         return "reverb";
+   // ------------------------------------------------------------------ mutation presets
+
+   private static volatile List<Fx> presets;
+
+   /**
+    * The user's mutation presets: .bwpreset files in NocTweaks' own folder (LOCALAPPDATA/NocTweaks/Track
+    * Mutation/Presets) or anywhere in Bitwig's library folders with "mutation" in their path. An FX Grid patch saved
+    * as a preset there becomes something a mutation can add; words in its name (or folder) give its category.
+    */
+   static List<Fx> presets() {
+      List<Fx> p = presets;
+      if (p == null) {
+         p = scanPresets();
+         presets = p;
       }
-      if (t.matches(".*(delay|echo|tape|dub|ping|pong).*")) {
-         return "delay";
+      return p;
+   }
+
+   static File presetFolder() {
+      String base = System.getenv("LOCALAPPDATA");
+      File root = base == null ? new File(System.getProperty("user.home"), ".noctweaks") : new File(base, "NocTweaks");
+      return new File(root, "Track Mutation" + File.separator + "Presets");
+   }
+
+   private static List<Fx> scanPresets() {
+      long t0 = System.nanoTime();
+      Map<String, Fx> byPath = new LinkedHashMap<>();
+      File own = presetFolder();
+      try {
+         own.mkdirs();
+      } catch (Throwable ignored) {
       }
-      if (t.matches(".*(chorus|flang|phas|trem|vibrato|rotary|leslie|ensemble|modul|ring|shift|wobble|lfo).*")) {
-         return "modulation";
+      List<File> roots = new ArrayList<>();
+      roots.add(own);
+      for (Folder f : new Folder[] { iJW::Nnn, iJW::dvk, iJW::fFs }) {
+         try {
+            File d = f.get();
+            if (d != null && d.isDirectory()) {
+               roots.add(d);
+            }
+         } catch (Throwable ignored) {
+         }
       }
-      if (t.matches(".*(dist|drive|satur|fuzz|crush|bit|amp|clip|tube|heat|grit|destroy|decimat|lofi|lo-fi).*")) {
-         return "distortion";
+      roots.add(new File(System.getProperty("user.home"), "Documents" + File.separator + "Bitwig Studio"));
+      int visited = 0;
+      for (File root : roots) {
+         boolean all = root.equals(own);
+         Deque<Object[]> work = new ArrayDeque<>();
+         work.push(new Object[] { root, 0 });
+         while (!work.isEmpty() && visited < 60000) {
+            Object[] w = work.pop();
+            File dir = (File) w[0];
+            int d = (Integer) w[1];
+            File[] kids = dir.listFiles();
+            if (kids == null) {
+               continue;
+            }
+            for (File k : kids) {
+               visited++;
+               if (k.isDirectory()) {
+                  if (d < 8 && !k.getName().startsWith(".")) {
+                     work.push(new Object[] { k, d + 1 });
+                  }
+               } else if (k.getName().toLowerCase(Locale.ROOT).endsWith(".bwpreset")) {
+                  String path = k.getAbsolutePath();
+                  String low = path.toLowerCase(Locale.ROOT);
+                  if ((all || low.contains("mutation")) && !byPath.containsKey(low)) {
+                     String name = k.getName().replaceAll("(?i)\\.bwpreset$", "");
+                     String words = name + " " + k.getParentFile().getName();
+                     byPath.put(low, new Fx(name, category(words), null, null, null, k, "preset", Source.PRESET, null));
+                  }
+               }
+            }
+         }
       }
-      if (t.matches(".*(filter|ladder|formant|wah|resonat|comb).*")) {
-         return "filter";
-      }
-      if (t.matches(".*(\\beq\\b|equal|tone|tilt|eq[0-9]).*")) {
-         return "eq";
-      }
-      if (t.matches(".*(comp|limit|dynamic|transient|gate|expand|glue|squash).*")) {
-         return "dynamics";
-      }
-      if (t.matches(".*(pitch|harmon|octave|granul|stutter|glitch|freeze|stereo|width|imager|pan).*")) {
-         return "space";
-      }
-      return "other";
+      List<Fx> out = new ArrayList<>(byPath.values());
+      Mutation.log("Track mutation: " + out.size() + " mutation preset(s) found (" + visited + " files looked at in "
+         + (System.nanoTime() - t0) / 1_000_000 + " ms; your own folder: " + own + ")", null);
+      return out;
+   }
+
+   private interface Folder {
+      File get() throws Throwable;
+   }
+
+   static void rescanAll() {
+      plugins = null;
+      presets = null;
    }
 
    // ------------------------------------------------------------------ picking
 
+   /** Where new devices may come from, and what to leave out. */
+   record From(boolean bitwig, boolean plugins, boolean presets, boolean keepTone) {
+   }
+
    /**
-    * Picks an effect not of a category already used (when possible): Bitwig's devices always, plug-ins too when
-    * asked. Plug-ins and Bitwig's devices are weighted about evenly, whatever their numbers.
+    * Picks an effect, preferring a category not used yet: from Bitwig's devices, plug-ins and presets as allowed,
+    * each source weighted about evenly whatever its size. {@code glitch} asks for a glitch or stutter effect.
     */
-   static Fx pick(Random rnd, boolean withPlugins, java.util.Set<String> used) {
-      List<Fx> mine = withPlugins ? plugins() : List.of();
+   static Fx pick(Random rnd, From from, Set<String> used, boolean glitch) {
+      List<List<Fx>> sources = new ArrayList<>();
+      if (from.bitwig()) {
+         sources.add(glitch ? bitwigGlitches() : BITWIG);
+      }
+      if (from.plugins()) {
+         sources.add(plugins());
+      }
+      if (from.presets()) {
+         sources.add(presets());
+      }
+      List<List<Fx>> usable = new ArrayList<>();
+      for (List<Fx> s : sources) {
+         List<Fx> ok = new ArrayList<>();
+         for (Fx f : s) {
+            if (glitch != f.glitch() && !(glitch && f.source == Source.BITWIG)) {
+               continue;
+            }
+            if (!glitch && from.keepTone() && f.tonal()) {
+               continue;
+            }
+            ok.add(f);
+         }
+         if (!ok.isEmpty()) {
+            usable.add(ok);
+         }
+      }
+      if (usable.isEmpty()) {
+         return null;
+      }
+      Fx any = null;
       for (int attempt = 0; attempt < 12; attempt++) {
-         List<Fx> from = !mine.isEmpty() && rnd.nextBoolean() ? mine : BITWIG;
-         Fx f = from.get(rnd.nextInt(from.size()));
-         if (!used.contains(f.category) || attempt > 8) {
+         List<Fx> s = usable.get(rnd.nextInt(usable.size()));
+         Fx f = s.get(rnd.nextInt(s.size()));
+         any = f;
+         if (!used.contains(f.category)) {
             return f;
          }
       }
-      return BITWIG.get(rnd.nextInt(BITWIG.size()));
+      return any;
+   }
+
+   /** An effect of the same category as a device being replaced (any category if none matches). */
+   static Fx like(Random rnd, From from, String category, String not) {
+      List<Fx> all = new ArrayList<>();
+      if (from.bitwig()) {
+         all.addAll(BITWIG);
+      }
+      if (from.plugins()) {
+         all.addAll(plugins());
+      }
+      if (from.presets()) {
+         all.addAll(presets());
+      }
+      List<Fx> same = new ArrayList<>();
+      for (Fx f : all) {
+         if (f.category.equals(category) && !f.name.equalsIgnoreCase(not) && !(from.keepTone() && f.tonal())) {
+            same.add(f);
+         }
+      }
+      if (same.isEmpty()) {
+         return null;
+      }
+      return same.get(rnd.nextInt(same.size()));
+   }
+
+   /** Whether a plug-in with this name is one of the audio effects Bitwig has scanned. */
+   static boolean isPluginEffect(String name) {
+      if (name == null || name.isBlank()) {
+         return false;
+      }
+      String n = name.trim().toLowerCase(Locale.ROOT);
+      for (Fx f : plugins()) {
+         if (f.name.toLowerCase(Locale.ROOT).equals(n)) {
+            return true;
+         }
+      }
+      return false;
    }
 }

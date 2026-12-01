@@ -13,43 +13,36 @@ import com.bitwig.flt.document.core.iface.WSA; // a track
 import java.util.List;
 
 /**
- * Track Mutation's menu: Mutate Track in every track right-click menu (the arranger's track headers, the
- * mixer, the device panel's track header...), through Patchbay's Actions and Menus framework.
- *
- * <p>Mutate Track &gt; Options &gt; the two on/off settings; then Light, Medium, Strong and Wild (the framework
- * lists a submenu's submenus first, then its items alphabetically, which keeps the amounts in order).
+ * Puts Mutate Track in every track right-click menu (the arranger's track headers, the mixer, the device panel's
+ * track header...) through Patchbay's Actions and Menus framework. The framework makes the submenu and its last
+ * row, Repeat Last Mutation; the amounts and the option checkboxes are added by MutationHooks when the submenu
+ * is made, since the framework has no checkbox rows.
  */
 public final class MutationActions implements ActionProvider {
+   static final String LABEL = "Mutate Track";
    private static final String P = "noctweaks_track_mutation_";
-   private static final Menu TRACK = Menu.selection("track");
+
+   /** The tracks of the track menu being built (noted when the framework asks whether to show its row). */
+   private static volatile List<WSA> current = List.of();
 
    public MutationActions() {
    }
 
-   @Override
-   public void declare(Actions actions) {
-      Submenu mutate = actions.submenu("mutate", "Mutate Track").in(TRACK);
-      Submenu options = mutate.submenu("options", "Options");
-      toggle(options, Mutate.ADD_EFFECTS, "Add New Effects");
-      toggle(options, Mutate.USE_PLUGINS, "Use My Plug-ins for New Effects");
-      for (Mutate.Amount a : Mutate.Amount.values()) {
-         mutate.action(P + a.name().toLowerCase(), a.label + (a.hint.isEmpty() ? "" : " (" + a.hint + ")"))
-               .menuOnly()
-               .visibleWhen(c -> !tracks(c).isEmpty())
-               .onRun(c -> Mutate.start(tracks(c), a));
-      }
+   static List<WSA> current() {
+      return current;
    }
 
-   /** An on/off setting as two rows, one shown at a time: "Name: On" turns it off, "Name: Off" turns it on. */
-   private static void toggle(Submenu menu, String key, String label) {
-      menu.action(P + key.replace('-', '_') + "_on", label + ": On")
-          .menuOnly()
-          .visibleWhen(c -> Mutation.flag(key, true))
-          .onRun(c -> Mutation.setFlag(key, false));
-      menu.action(P + key.replace('-', '_') + "_off", label + ": Off")
-          .menuOnly()
-          .visibleWhen(c -> !Mutation.flag(key, true))
-          .onRun(c -> Mutation.setFlag(key, true));
+   @Override
+   public void declare(Actions actions) {
+      Submenu mutate = actions.submenu("mutate", LABEL).in(Menu.selection("track"));
+      mutate.action(P + "repeat", "Repeat Last Mutation")
+            .menuOnly()
+            .visibleWhen(c -> {
+               List<WSA> t = tracks(c);
+               current = t;
+               return !t.isEmpty();
+            })
+            .onRun(c -> Mutate.start(tracks(c), Mutate.last()));
    }
 
    private static List<WSA> tracks(ActionContext c) {
