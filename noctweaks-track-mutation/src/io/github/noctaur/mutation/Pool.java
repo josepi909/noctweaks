@@ -359,6 +359,11 @@ final class Pool {
     * user's mutation presets: each a device with its sound designed, the kind a mutation can add. The kind comes
     * from words in the preset's name first (a "Stutter Gate" Chain is a glitch), then from its device.
     */
+   /** The preset list was read again: build the effects from it next time they're asked for. */
+   static void presetsChanged() {
+      presets = null;
+   }
+
    static List<Fx> presets() {
       List<Fx> p = presets;
       if (p != null) {
@@ -366,7 +371,9 @@ final class Pool {
       }
       if (!Library.ready()) {
          Library.start();
-         return List.of();   // still being read: next time
+         if (!Library.ready()) {
+            return List.of();   // still being read (and none from last time): next time
+         }
       }
       List<Fx> out = new ArrayList<>();
       for (Library.Preset x : Library.presets()) {

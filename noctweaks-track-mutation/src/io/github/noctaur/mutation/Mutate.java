@@ -241,7 +241,6 @@ final class Mutate {
          Mutation.log("Track mutation: could not start an undo step", t);
       }
       try {
-         rename(copy, list, name);
          xJo channel = channel(copy);
          ISf chain = channel == null ? null : channel.KAS();
          if (chain == null) {
@@ -294,8 +293,14 @@ final class Mutate {
                }
             }
          }
+         // named last: Bitwig names a track after its instrument while its name hasn't been set, and
+         // adding devices can do that again
+         String mutant = rename(copy, list, name);
          if (!later.isEmpty()) {
             later(2500, () -> settleLoaded(later, project, amount, seed, o));
+         }
+         if (mutant != null) {
+            later(800, () -> keepName(copy, project, mutant));
          }
       } catch (Throwable t) {
          Mutation.log("Track mutation: mutating " + name + " failed", t);
@@ -356,36 +361,58 @@ final class Mutate {
     */
    private static List<Object> inside(xlG d) {
       List<Object> out = new ArrayList<>();
-      for (Class<?> c = d.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+      Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+      seen.add(d);
+      fields(d, d, 0, seen, out);
+      return out;
+   }
+
+   /**
+    * Looks through an object's fields for chains and devices inside {@code d}; objects between (a layer list, a
+    * slot) are looked through too, a few levels down.
+    */
+   private static void fields(Object o, xlG d, int depth, Set<Object> seen, List<Object> out) {
+      for (Class<?> c = o.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
          for (java.lang.reflect.Field f : c.getDeclaredFields()) {
-            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()
+               || f.getType() == String.class) {
                continue;
             }
             Object v;
             try {
                f.setAccessible(true);
-               v = f.get(d);
+               v = f.get(o);
             } catch (Throwable t) {
                continue;
             }
             if (v instanceof java.util.Collection<?> col) {
                for (Object x : new ArrayList<Object>(col)) {
-                  if (within(x, d)) {
-                     out.add(x);
-                  }
+                  consider(x, d, depth, seen, out);
                }
-            } else if (within(v, d)) {
-               out.add(v);
+            } else if (v instanceof Object[] arr) {
+               for (Object x : arr) {
+                  consider(x, d, depth, seen, out);
+               }
+            } else {
+               consider(v, d, depth, seen, out);
             }
          }
       }
-      return out;
    }
 
-   private static boolean within(Object v, xlG d) {
-      if (!(v instanceof IPO || v instanceof xJ || v instanceof xlG) || v == d) {
-         return false;
+   private static void consider(Object v, xlG d, int depth, Set<Object> seen, List<Object> out) {
+      if (!(v instanceof com.bitwig.ramona.core.AVL) || v instanceof bDH || !seen.add(v) || !below(v, d)) {
+         return;
       }
+      if (v instanceof IPO || v instanceof xJ || v instanceof xlG) {
+         out.add(v);
+      } else if (depth < 3) {
+         fields(v, d, depth + 1, seen, out);   // something in between: look inside it
+      }
+   }
+
+   /** Whether v sits inside device d (its nearest device above is d). */
+   private static boolean below(Object v, xlG d) {
       try {
          return ((com.bitwig.ramona.core.AVL) v).IwV(xlG.class) == d;
       } catch (Throwable t) {
@@ -741,7 +768,7 @@ final class Mutate {
       Set<String> used = new HashSet<>();
       for (int i = 0; i < n; i++) {
          Catalog.Dev dev = Catalog.pick(rnd, amount.noteTier, o.keepTone);
-         if (dev == null || !used.add(dev.name())) {
+         if (dev == null || !used.add(dev.name()) || added.contains(dev.toString())) {
             continue;
          }
          try {
@@ -789,7 +816,7 @@ final class Mutate {
       xlG instrument = instrument(chain);
       if (instrument != null && o.from.bitwig() && rnd.nextDouble() < 0.3) {
          for (Catalog.Dev dev : Catalog.noteEffects()) {
-            if (dev.name().toLowerCase(Locale.ROOT).matches("note repeats|ricochet")) {
+            if (dev.name().toLowerCase(Locale.ROOT).matches("note repeats|ricochet") && !added.contains(dev.toString())) {
                try {
                   AxS d = AxS.lYc(dev.uuid());
                   chain.cfM(d, Math.max(0, chain.HL().indexOf(instrument)));
@@ -978,8 +1005,29 @@ final class Mutate {
       return null;
    }
 
-   /** "Name Mutation 1", "Name Mutation 2"... the first number not already in the list. */
-   private static void rename(Object copy, ruS list, String name) {
+   /** If Bitwig has named the copy after its instrument again since, names it back (one more undo step). */
+   private static void keepName(Object copy, g2L project, String mutant) {
+      try {
+         xJo c = channel(copy);
+         if (c == null || mutant.equals(name(copy))) {
+            return;
+         }
+         NocUndo edit = new NocUndo();
+         boolean began = edit.cfM(project, "Mutate Track (name)");
+         try {
+            c.d_(mutant);
+         } finally {
+            if (began) {
+               edit.MRY();
+            }
+         }
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: could not keep the copy's name", t);
+      }
+   }
+
+   /** "Name Mutation 1", "Name Mutation 2"... the first number not already in the list. Returns the name. */
+   private static String rename(Object copy, ruS list, String name) {
       try {
          Set<String> names = new HashSet<>();
          for (int i = 0; i < list.ugU(); i++) {
@@ -993,10 +1041,12 @@ final class Mutate {
          xJo c = channel(copy);
          if (c != null) {
             c.d_(base + " Mutation " + n);
+            return base + " Mutation " + n;
          }
       } catch (Throwable t) {
          Mutation.log("Track mutation: could not name the copy", t);
       }
+      return null;
    }
 
    static String name(Object track) {

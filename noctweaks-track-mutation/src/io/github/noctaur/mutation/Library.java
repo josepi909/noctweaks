@@ -54,10 +54,11 @@ final class Library {
          return;
       }
       started = true;
+      Map<String, Object[]> cached = loadCache();   // last session's list: ready at once, refreshed below
       List<File> roots = roots();   // Bitwig's folders, asked on the UI thread
       Thread t = new Thread(() -> {
          try {
-            scan(roots);
+            scan(roots, cached);
          } catch (Throwable e) {
             Mutation.log("Track mutation: reading presets", e);
             presets = List.of();
@@ -216,7 +217,74 @@ final class Library {
    private static final Pattern SKIP = Pattern.compile("(?i)^(\\..*|samples?|recordings?|audio|bounce.*|cache.*|tmp|temp|"
       + "projects?|undo-history|telemetry.*|plugin-states|crash.*|index|node_modules|\\$recycle\\.bin|windows|program files.*)$");
 
-   private static void scan(List<File> roots) {
+   // ------------------------------------------------------------------ cache
+
+   private static File cacheFile() {
+      return new File(ownFolder().getParentFile(), "presets-index.tsv");
+   }
+
+   /**
+    * The presets found last time (path, size and date, then the header's fields), so a new session has them at once
+    * while the folders are walked again, and unchanged presets aren't read again.
+    */
+   private static Map<String, Object[]> loadCache() {
+      Map<String, Object[]> out = new HashMap<>();
+      File f = cacheFile();
+      if (!f.isFile()) {
+         return out;
+      }
+      List<Preset> ps = new ArrayList<>();
+      Map<String, Device> devs = new HashMap<>();
+      try {
+         for (String line : java.nio.file.Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
+            String[] x = line.split("\t", -1);
+            if (x.length < 10) {
+               continue;
+            }
+            UUID id = null;
+            try {
+               id = x[5].isEmpty() ? null : UUID.fromString(x[5]);
+            } catch (Throwable ignored) {
+            }
+            Preset p = new Preset(new File(x[0]), x[3], x[4], id, x[6], x[7], x[8], Boolean.parseBoolean(x[9]));
+            out.put(x[0].toLowerCase(Locale.ROOT), new Object[] { Long.parseLong(x[1]), Long.parseLong(x[2]), p });
+            ps.add(p);
+            if (id != null && p.bitwig() && !p.device().isBlank()) {
+               devs.putIfAbsent(p.device().toLowerCase(Locale.ROOT), new Device(p.device(), id, p.type()));
+            }
+         }
+         devices = Collections.unmodifiableMap(devs);
+         presets = List.copyOf(ps);
+         Mutation.log("Track mutation: " + ps.size() + " presets from last time; looking for new ones in the background", null);
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: reading " + f, t);
+      }
+      return out;
+   }
+
+   private static void saveCache(List<Preset> ps) {
+      StringBuilder b = new StringBuilder();
+      for (Preset p : ps) {
+         File f = p.file();
+         b.append(clean(f.getAbsolutePath())).append('\t').append(f.length()).append('\t').append(f.lastModified()).append('\t')
+          .append(clean(p.name())).append('\t').append(clean(p.device())).append('\t')
+          .append(p.deviceId() == null ? "" : p.deviceId().toString()).append('\t').append(clean(p.type())).append('\t')
+          .append(clean(p.creator())).append('\t').append(clean(p.category())).append('\t').append(p.own()).append('\n');
+      }
+      try {
+         File f = cacheFile();
+         f.getParentFile().mkdirs();
+         java.nio.file.Files.writeString(f.toPath(), b.toString(), StandardCharsets.UTF_8);
+      } catch (Throwable t) {
+         Mutation.log("Track mutation: saving the preset list", t);
+      }
+   }
+
+   private static String clean(String s) {
+      return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+   }
+
+   private static void scan(List<File> roots, Map<String, Object[]> cached) {
       long t0 = System.nanoTime();
       Map<String, Preset> byPath = new LinkedHashMap<>();
       Map<String, Device> devs = new HashMap<>();
@@ -251,6 +319,15 @@ final class Library {
                   if (byPath.containsKey(low)) {
                      continue;
                   }
+                  Object[] c = cached.get(low);
+                  if (c != null && (Long) c[0] == k.length() && (Long) c[1] == k.lastModified()) {
+                     Preset p = (Preset) c[2];   // unchanged since last time: not read again
+                     byPath.put(low, p);
+                     if (p.deviceId() != null && p.bitwig() && !p.device().isBlank()) {
+                        devs.putIfAbsent(p.device().toLowerCase(Locale.ROOT), new Device(p.device(), p.deviceId(), p.type()));
+                     }
+                     continue;
+                  }
                   Map<String, String> meta = header(k);
                   read++;
                   if (meta == null) {
@@ -278,6 +355,8 @@ final class Library {
       }
       devices = Collections.unmodifiableMap(devs);
       presets = List.copyOf(byPath.values());
+      Pool.presetsChanged();
+      saveCache(presets);
       int bitwigAudio = 0, own2 = 0;
       for (Preset p : presets) {
          if (p.bitwig() && "audio_to_audio".equals(p.type())) {
@@ -301,7 +380,7 @@ final class Library {
       Mutation.log("Track mutation: " + presets.size() + " presets read (" + bitwigAudio + " of Bitwig's audio effects, "
          + own2 + " mutation presets), " + devs.size() + " of Bitwig's devices known, note effects: "
          + String.join(", ", notes) + "; " + visited + " files looked at in " + (System.nanoTime() - t0) / 1_000_000
-         + " ms in " + String.join(" | ", where), null);
+         + " ms (" + read + " read, the rest unchanged since last time) in " + String.join(" | ", where), null);
    }
 
    // ------------------------------------------------------------------ preset headers
